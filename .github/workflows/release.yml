@@ -1,0 +1,254 @@
+name: release
+
+# Publishing is driven by a tag, never by a branch. The tag must equal `v` plus
+# the workspace version declared by every crate in this repository.
+#
+# Trusted publishing: the publish job asks crates.io for a short-lived token
+# over OIDC. There is no CARGO_REGISTRY_TOKEN secret in this repository.
+# crates.io cannot bootstrap a crate this way. The first publish of a new crate
+# is manual, through ~/work/rs/publish.sh. See RELEASE.md.
+#
+# The publish job sets no GitHub environment on purpose. The trusted publisher
+# saved on crates.io for this organisation has an empty environment, and
+# crates.io compares that field with the job's, so an environment on either side
+# alone fails the token exchange.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Runs on both triggers. On workflow_dispatch this job is the whole release:
+  # checks and dry runs, never a real publish. Sibling crates that depend on an
+  # unpublished workspace version fail `cargo publish --dry-run` only for that
+  # index gap until the publish job uploads leaf crates first.
+  check:
+    name: pre-publish checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: release
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p neotales-laravel-dbapi --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: |
+          cargo test --workspace --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-dbapi --all-features
+          cargo test -p neotales-laravel-auth-core --all-features
+          cargo test -p neotales-laravel-auth-engine --features password,session,mfa,apikeys,email-signin,social,oidc
+          cargo test -p neotales-laravel-auth-store-sqlite --features bundled,password,session,mfa,social,oidc
+          cargo test -p neotales-laravel-auth --features sqlite,postgres,password,session,apikeys,mfa,email-signin,social
+          cargo test -p neotales-laravel-auth-store-postgres --lib
+          cargo test -p neotales-laravel-auth-store-postgres --no-run
+
+      - name: Doctests
+        run: |
+          cargo test --workspace --doc --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-auth-store-postgres --doc
+
+      - name: Package without publishing
+        run: |
+          set -euo pipefail
+
+          dry_run_leaf() {
+            cargo publish -p "$1" --dry-run --locked
+          }
+
+          dry_run_dependent() {
+            local package="$1"
+            set +e
+            output=$(cargo publish -p "$package" --dry-run --locked 2>&1)
+            status=$?
+            set -e
+            printf '%s\n' "$output"
+            if [ "$status" -eq 0 ]; then
+              return 0
+            fi
+            if printf '%s\n' "$output" | grep -F 'neotales-laravel-' >/dev/null \
+              && (
+                printf '%s\n' "$output" | grep -F 'failed to select a version for the requirement' >/dev/null \
+                || printf '%s\n' "$output" | grep -F 'no matching package named' >/dev/null
+              ); then
+              echo "expected: dry-run for $package cannot see unpublished sibling workspace crates on the index yet"
+              return 0
+            fi
+            echo "dry-run for $package failed for a reason other than an unpublished sibling crate"
+            return 1
+          }
+
+          dry_run_leaf neotales-laravel-auth-core
+          dry_run_leaf neotales-laravel-dbapi
+          dry_run_dependent neotales-laravel-auth-engine
+          dry_run_dependent neotales-laravel-auth-store-sqlite
+          dry_run_dependent neotales-laravel-auth-store-postgres
+          dry_run_dependent neotales-laravel-auth
+
+  version:
+    name: tag matches the crate versions
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare the tag with workspace package versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cargo metadata --no-deps --format-version 1 | python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          metadata = json.load(sys.stdin)
+          members = set(metadata["workspace_members"])
+          packages = [p for p in metadata["packages"] if p["id"] in members]
+
+          if not packages:
+              sys.exit("cargo metadata listed no workspace packages")
+
+          versions = {p["name"]: p["version"] for p in packages}
+          tag = os.environ["TAG"]
+          print(f"tag: {tag}")
+          for name, version in sorted(versions.items()):
+              print(f"{name}: {version}")
+
+          distinct = set(versions.values())
+          if len(distinct) != 1:
+              print(f"::error::the crates carry different versions: {versions}")
+              sys.exit(1)
+
+          expected = f"v{distinct.pop()}"
+          if tag != expected:
+              print(f"::error::tag {tag} does not match {expected}")
+              sys.exit(1)
+          PY
+
+  publish:
+    name: publish to crates.io
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # No GitHub environment, deliberately. The trusted publisher stored on
+    # crates.io for this organisation has an empty environment, and crates.io
+    # compares that field with the job's. Setting `environment: release` here
+    # makes the OIDC token exchange fail with no other symptom. If someone ever
+    # does set an environment name on crates.io, this job must set that exact
+    # name. See RELEASE.md.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: release-publish
+
+      # Fails when a crate does not exist on crates.io yet, or when the trusted
+      # publisher does not match this repository, this workflow file and an
+      # empty environment. That is the intended failure: there is nothing to
+      # fall back to, and no token to widen. See RELEASE.md for the first
+      # publish.
+      - name: Exchange the OIDC token for a crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # One exchange covers every crate in this repository whose trusted
+      # publisher matches release.yml and an empty environment. Publish leaf
+      # crates first so dependent crates retry while the crates.io index catches
+      # up. A re-run skips a version already on crates.io.
+      - name: Publish workspace crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+
+          version_of() {
+            cargo metadata --no-deps --format-version 1 | python3 - "$1" <<'PY'
+          import json
+          import sys
+
+          target = sys.argv[1]
+          for pkg in json.load(sys.stdin)["packages"]:
+              if pkg["name"] == target:
+                  print(pkg["version"])
+                  raise SystemExit(0)
+          raise SystemExit(f"crate {target} not found in cargo metadata")
+          PY
+          }
+
+          registry_has() {
+            local crate="$1" version="$2" code
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -H 'User-Agent: neotales-release (https://github.com/neotales)' \
+              "https://crates.io/api/v1/crates/${crate}/${version}" || echo 000)
+            [ "$code" = "200" ]
+          }
+
+          publish_crate() {
+            local package="$1"
+            local version attempt output status
+            version=$(version_of "$package")
+            if registry_has "$package" "$version"; then
+              echo "$package $version is already on crates.io; not publishing again"
+              return 0
+            fi
+            for attempt in $(seq 1 15); do
+              set +e
+              output=$(cargo publish -p "$package" --locked 2>&1)
+              status=$?
+              set -e
+              printf '%s\n' "$output"
+              if [ "$status" -eq 0 ]; then
+                echo "uploaded $package $version"
+                return 0
+              fi
+              if printf '%s\n' "$output" | grep -F 'already uploaded' >/dev/null; then
+                echo "$package $version already uploaded; not publishing again"
+                return 0
+              fi
+              if printf '%s\n' "$output" | grep -F 'failed to select a version for the requirement' >/dev/null \
+                || printf '%s\n' "$output" | grep -Eiq '429|rate limit|too many requests'; then
+                echo "retryable publish failure for $package (attempt $attempt); waiting 20s"
+                sleep 20
+                continue
+              fi
+              echo "publish of $package failed"
+              return 1
+            done
+            echo "publish of $package did not succeed after retries"
+            return 1
+          }
+
+          publish_crate neotales-laravel-auth-core
+          publish_crate neotales-laravel-dbapi
+          publish_crate neotales-laravel-auth-engine
+          publish_crate neotales-laravel-auth-store-sqlite
+          publish_crate neotales-laravel-auth-store-postgres
+          publish_crate neotales-laravel-auth

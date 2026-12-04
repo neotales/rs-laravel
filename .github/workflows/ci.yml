@@ -1,0 +1,121 @@
+name: ci
+
+# Virtual workspace with six shippable crates at the repository root.
+
+on:
+  push:
+    # Every branch, not only the default one: a branch filter hides a failure
+    # until the work lands. No path filter either, because a change to a README
+    # can still be the change that breaks the build.
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p neotales-laravel-dbapi --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: |
+          cargo test --workspace --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-dbapi --all-features
+          cargo test -p neotales-laravel-auth-core --all-features
+          cargo test -p neotales-laravel-auth-engine --features password,session,mfa,apikeys,email-signin,social,oidc
+          cargo test -p neotales-laravel-auth-store-sqlite --features bundled,password,session,mfa,social,oidc
+          cargo test -p neotales-laravel-auth --features sqlite,postgres,password,session,apikeys,mfa,email-signin,social
+          cargo test -p neotales-laravel-auth-store-postgres --lib
+          cargo test -p neotales-laravel-auth-store-postgres --no-run
+
+      # `--all-targets` skips doctests, so they are a step of their own.
+      - name: Doctests
+        run: |
+          cargo test --workspace --doc --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-auth-store-postgres --doc
+
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps
+
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Installs 1.100.0, the channel in rust-toolchain.toml and the minimum
+      # supported version declared in Cargo.toml. Do not float to stable here:
+      # a job named msrv that tests stable proves nothing.
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: msrv
+
+      - name: Check the declared minimum Rust version
+        run: |
+          set -euo pipefail
+          cargo metadata --no-deps --format-version 1 | python3 - <<'PY'
+          import json
+          import sys
+
+          metadata = json.load(sys.stdin)
+          members = set(metadata["workspace_members"])
+          packages = [p for p in metadata["packages"] if p["id"] in members]
+
+          if not packages:
+              sys.exit("cargo metadata listed no workspace packages")
+
+          failed = False
+          for package in packages:
+              declared = package.get("rust_version") or ""
+              print(f"{package['name']}: rust-version {declared or '<unset>'}")
+              if declared != "1.100":
+                  print(
+                      f"::error::{package['name']} must declare "
+                      f'rust-version = "1.100", found {declared or "<unset>"}.'
+                  )
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Test on the minimum supported Rust version
+        run: |
+          cargo test --workspace --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-auth-store-postgres --lib
+
+      - name: Doctests on the minimum supported Rust version
+        run: |
+          cargo test --workspace --doc --exclude neotales-laravel-auth-store-postgres
+          cargo test -p neotales-laravel-auth-store-postgres --doc

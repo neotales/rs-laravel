@@ -1,0 +1,38 @@
+[package]
+name = "neotales-laravel-auth-store-postgres"
+description = "PostgreSQL AuthStore backend over neotales-dbapi 0.0.0-alpha.2 for neotales-laravel-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+neotales-laravel-auth-core.workspace = true
+neotales-dbapi.workspace = true
+neotales-dbapi-postgres.workspace = true
+neotales-migration.workspace = true
+neotales-migration-postgres.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+time = { workspace = true, features = ["macros"] }
+
+[features]
+default = []
+password = ["neotales-laravel-auth-core/password"]
+session = ["neotales-laravel-auth-core/session"]
+mfa = []
+social = ["neotales-laravel-auth-core/social"]
+oidc = ["social", "neotales-laravel-auth-core/oidc"]
+
+[dev-dependencies]
+neotales-laravel-auth-engine = { path = "../auth-engine", features = ["apikeys", "email-signin", "social"] }
+base64.workspace = true
+bcrypt = "0.19.3"
+testcontainers = "=0.28.0"
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread"] }
+uuid = { version = "1", features = ["v7"] }
+
+[lints]
+workspace = true

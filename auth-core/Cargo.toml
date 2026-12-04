@@ -1,0 +1,24 @@
+[package]
+name = "neotales-laravel-auth-core"
+description = "I/O-independent authentication contracts ported from Vaelspire for Laravel Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[features]
+default = []
+password = []
+session = []
+social = []
+oidc = ["social"]
+
+[lints]
+workspace = true

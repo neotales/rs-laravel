@@ -1,0 +1,38 @@
+[package]
+name = "neotales-laravel-dbapi"
+description = "neotales-dbapi integration for Laravel Rust: named pools and zero-SQLx database session and cache drivers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+laravel-rust.workspace = true
+neotales-dbapi.workspace = true
+neotales-dbapi-sqlite = { workspace = true, optional = true }
+neotales-dbapi-postgres = { workspace = true, optional = true }
+neotales-dbapi-mysql = { workspace = true, optional = true }
+neotales-dbapi-mariadb = { workspace = true, optional = true }
+neotales-dbapi-mssql = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:neotales-dbapi-sqlite"]
+postgres = ["dep:neotales-dbapi-postgres"]
+mysql = ["dep:neotales-dbapi-mysql"]
+mariadb = ["dep:neotales-dbapi-mariadb"]
+mssql = ["dep:neotales-dbapi-mssql"]
+
+[dev-dependencies]
+base64.workspace = true
+tempfile.workspace = true
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

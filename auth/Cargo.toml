@@ -1,0 +1,46 @@
+[package]
+name = "neotales-laravel-auth"
+description = "Vaelspire-backed authentication for Laravel Rust over neotales-dbapi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+laravel-rust.workspace = true
+neotales-laravel-dbapi.workspace = true
+neotales-dbapi-postgres = { workspace = true, optional = true }
+neotales-laravel-auth-core.workspace = true
+neotales-laravel-auth-engine.workspace = true
+neotales-laravel-auth-store-sqlite = { workspace = true, optional = true }
+neotales-laravel-auth-store-postgres = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[features]
+default = ["sqlite", "password", "session", "apikeys"]
+sqlite = ["dep:neotales-laravel-auth-store-sqlite", "neotales-laravel-dbapi/sqlite"]
+postgres = ["dep:neotales-laravel-auth-store-postgres", "dep:neotales-dbapi-postgres", "neotales-laravel-dbapi/postgres"]
+password = ["neotales-laravel-auth-engine/password", "neotales-laravel-auth-core/password"]
+session = ["neotales-laravel-auth-engine/session", "neotales-laravel-auth-core/session"]
+apikeys = ["neotales-laravel-auth-engine/apikeys"]
+mfa = ["neotales-laravel-auth-engine/mfa"]
+email-signin = ["session", "neotales-laravel-auth-engine/email-signin"]
+passkey = ["session", "neotales-laravel-auth-engine/passkey"]
+social = ["session", "neotales-laravel-auth-engine/social", "neotales-laravel-auth-core/social"]
+
+[dev-dependencies]
+base64.workspace = true
+tempfile.workspace = true
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
