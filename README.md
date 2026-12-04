@@ -8,8 +8,11 @@ By [x0craft](https://github.com/x0craft).
 
 <!-- badges: crates.io, docs.rs, CI. Add once the crate name and first version exist. -->
 
-This repository is a virtual Cargo workspace. Every shippable crate sits in its own
-top-level directory and shares version `0.0.0-alpha.0`.
+This repository is a proof-of-concept virtual Cargo workspace. Every shippable crate sits
+in its own top-level directory and shares version `0.0.0-alpha.0`. See
+[docs/architecture.md](docs/architecture.md) for the plan to extract the framework-agnostic
+auth crates into `rs-vael-auth` and keep `rs-laravel` focused on `laravel-rust` adapters, and
+[docs/poc-findings.md](docs/poc-findings.md) for technical boundaries discovered in the POC.
 
 ## Crates
 
